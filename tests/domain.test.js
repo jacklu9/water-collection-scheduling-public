@@ -1,0 +1,13 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {fresh,reserve,cancel,remaining,report} from '../src/domain.js';
+const book=(s,code,id=code)=>reserve(s,{point:'A',slot:'08:00',code},id);
+test('booking consumes capacity; cancellation restores it',()=>{let s=book(fresh(),'AAA');assert.equal(remaining(s,'A','08:00'),3);s=cancel(s,'AAA');assert.equal(remaining(s,'A','08:00'),4);assert.equal(remaining(cancel(s,'AAA'),'A','08:00'),4);});
+test('prevents overbooking and duplicate households',()=>{let s=fresh();for(let i=0;i<4;i++)s=book(s,'HH'+i);assert.throws(()=>book(s,'HH5'),/full/);assert.throws(()=>reserve(s,{point:'B',slot:'09:00',code:'HH0'},'x'),/already/);});
+test('validates input and closes unavailable points',()=>{assert.throws(()=>book(fresh(),'<script>'),/code/);assert.throws(()=>reserve(fresh(),{point:'C',slot:'08:00',code:'AAA'},'x'),/unavailable/);assert.throws(()=>reserve(fresh(),{point:'A',slot:'99:00',code:'AAA'},'x'),/time/);});
+test('assisted bookings share pool without medical data',()=>{const s=reserve(fresh(),{point:'A',slot:'08:00',code:'HELP1',help:true,assisted:true},'h');assert.equal(remaining(s,'A','08:00'),3);assert.equal(s.bookings[0].help,true);});
+test('reports validate category; original state remains unchanged',()=>{const s=fresh();assert.equal(report(s,{point:'A',type:'No water'},'r').reports.length,1);assert.equal(s.reports.length,0);assert.throws(()=>report(s,{point:'A',type:'invalid'},'r'));});
+import {run,compare} from '../src/simulation.js';
+test('simulation reproducible and never starts service before arrival',()=>{assert.deepEqual(run({seed:10}),run({seed:10}));for(const e of run().trace){assert.ok(e.start>=e.arrival);assert.ok(e.end>e.start);}});
+test('zero adherence gives identical policies',()=>{const x=compare({adherence:0});assert.deepEqual(x.walkin,x.scheduled);});
+test('simulation capacity constraints hold for one server',()=>{const r=run({servers:1});for(let i=1;i<r.trace.length;i++)assert.ok(r.trace[i].start>=r.trace[i-1].end);assert.throws(()=>run({servers:0}));});
+import {reviewHelp} from '../src/domain.js';
+test('collection help review is separate from assignment and does not affect inventory',()=>{const s=reserve(fresh(),{point:'A',slot:'08:00',code:'HELP',help:true},'h');const r=reviewHelp(s,'h');assert.equal(r.bookings[0].helpStatus,'reviewed');assert.equal(s.bookings[0].helpStatus,undefined);assert.equal(remaining(s,'A','08:00'),remaining(r,'A','08:00'));assert.equal(reviewHelp(cancel(s,'h'),'h').bookings[0].helpStatus,undefined);});
